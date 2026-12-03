@@ -1,1 +1,96 @@
+name: Build LithFit Android APK
 
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Extract Project ZIP
+        run: |
+          set -e
+          ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Mengekstrak arsip: $ZIP_FILE"
+            mkdir -p temp_extract
+            unzip -q -o "$ZIP_FILE" -d temp_extract
+            
+            # Cari lokasi package.json (maksimal kedalaman 3 folder, abaikan node_modules)
+            PKG_PATH=$(find temp_extract -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+            
+            if [ -n "$PKG_PATH" ]; then
+              SRC_DIR=$(dirname "$PKG_PATH")
+              echo "Proyek ditemukan di: $SRC_DIR"
+              cp -rf "$SRC_DIR"/. .
+            fi
+            rm -rf temp_extract
+          fi
+          
+          if [ ! -f "package.json" ]; then
+            echo "::error::File package.json tidak ditemukan setelah ekstraksi ZIP."
+            ls -la
+            exit 1
+          fi
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Verify Android SDK Environment
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          if [ -z "$ANDROID_HOME" ] && [ -d "/usr/local/lib/android/sdk" ]; then
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+            echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          fi
+
+      - name: Install Dependencies
+        run: npm install --no-audit --no-fund --legacy-peer-deps
+
+      - name: Build Web Assets (if build script exists)
+        run: npm run build --if-present
+
+      - name: Add Android Platform
+        run: ./node_modules/.bin/cap add android
+
+      - name: Generate Native Launcher Icons & Splash Screen
+        run: ./node_modules/.bin/capacitor-assets generate --android || echo "Menggunakan ikon default Android"
+
+      - name: Inject Alarm & Notification Permissions
+        run: node scripts/configure-android.js
+
+      - name: Sync Web Assets to Android
+        run: ./node_modules/.bin/cap sync android
+
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare Output APK Folder
+        run: |
+          mkdir -p output-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk output-apk/LithFit-debug.apk
+
+      - name: Upload LithFit APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LithFit-Android-APK
+          path: output-apk/*.apk
+          retention-days: 90
+concurrency: 
