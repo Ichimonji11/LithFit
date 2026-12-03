@@ -7,13 +7,13 @@ on:
 
 jobs:
   build-apk:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Extract Project ZIP
+      - name: Extract Project ZIP (if uploaded as ZIP)
         run: |
           set -e
           ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
@@ -31,10 +31,18 @@ jobs:
               cp -rf "$SRC_DIR"/. .
             fi
             rm -rf temp_extract
+          elif [ ! -f "package.json" ]; then
+            # Jika tidak ada ZIP dan package.json tidak di root, cari di subfolder
+            PKG_PATH=$(find . -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+            if [ -n "$PKG_PATH" ]; then
+              SRC_DIR=$(dirname "$PKG_PATH")
+              echo "Proyek ditemukan di subfolder: $SRC_DIR"
+              cp -rf "$SRC_DIR"/. .
+            fi
           fi
           
           if [ ! -f "package.json" ]; then
-            echo "::error::File package.json tidak ditemukan setelah ekstraksi ZIP."
+            echo "::error::File package.json tidak ditemukan di repositori."
             ls -la
             exit 1
           fi
@@ -93,4 +101,3 @@ jobs:
           name: LithFit-Android-APK
           path: output-apk/*.apk
           retention-days: 90
-concurrency: 
