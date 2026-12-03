@@ -1,0 +1,90 @@
+name: Build LithFit Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Extract Project ZIP (If Uploaded as ZIP)
+        run: |
+          if [ -f "LithFit-Android-Project.zip" ]; then
+            command -v unzip >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y unzip)
+            unzip -o LithFit-Android-Project.zip
+            if [ -d "LithFit" ]; then
+              cp -r LithFit/* .
+              rm -rf LithFit
+            fi
+          fi
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Dependencies
+        run: npm install
+
+      - name: Add Android Platform
+        run: npx cap add android
+
+      - name: Generate Native Launcher Icons & Splash Screen
+        run: npx @capacitor/assets generate --android
+
+      - name: Inject Alarm & Notification Permissions
+        run: node scripts/configure-android.js
+
+      - name: Sync Web Assets to Android
+        run: npx cap sync android
+
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Sign Release APK (If Keystore Secret Configured)
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease
+          echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          "$BUILD_TOOLS_DIR/zipalign" -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app/build/outputs/apk/release/app-release-aligned.apk
+          "$BUILD_TOOLS_DIR/apksigner" sign --ks release.keystore --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD --out app/build/outputs/apk/release/LithFit-signed.apk app/build/outputs/apk/release/app-release-aligned.apk
+
+      - name: Prepare Output APK Folder
+        run: |
+          mkdir -p output-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk output-apk/LithFit-debug.apk
+          if [ -f android/app/build/outputs/apk/release/LithFit-signed.apk ]; then
+            cp android/app/build/outputs/apk/release/LithFit-signed.apk output-apk/LithFit-signed.apk
+          fi
+
+      - name: Upload LithFit APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LithFit-Android-APK
+          path: output-apk/*.apk
+          retention-days: 90
