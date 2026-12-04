@@ -100,4 +100,4 @@ jobs:
         with:
           name: LithFit-Android-APK
           path: output-apk/*.apk
-          retention-days: 90
+          retention-days: 90c
